@@ -1,8 +1,8 @@
 // == HotCRP Helper Extension ==
 // Author: Giovanni Apruzzese
 // Description: Automatically sets comment visibility, displays review word counts, and shows a "suggested recommendation" on HotCRP.
-// Version: 33
-// Last update: 2026-11-27
+// Version: 34
+// Last update: 2026-11-28
 // ======================
 
 // flags to prevent repeated execution of functions
@@ -49,7 +49,7 @@ let reviewerSummaryCommentsInitialized = false;
     "extant", "demonstrable", "prudent", "practicable", "signatory",
     "continental", "unnoticed", "automotive", "minimalistic", "intelligent", // from https://arxiv.org/pdf/2403.07183?
     "ablation", "audit-", "collaps-", "why", "frozen", "matter-", // from here onward, they are from Giovanni's own investigation
-    "evidence", "defect", "corpora", "confound", "synthesis", "2x2", "2×2",
+    "evidence", "defect", "corpora", "confound", "synthesis", "2x2", "2×2", "prescript-",
     "control-", "pair-", "substantial-", "sufficient-", "strengthen-", "affect-",
     "narrow-", "versus", "explicitly", "stronger", "remain-", "clearer", "establish-"];
 
@@ -72,7 +72,114 @@ let reviewerSummaryCommentsInitialized = false;
   //   header.appendChild(span);
   // };
 
-  const injectWordCount = (reviewCard, wordCount, fullText, enableExtraCounts) => {
+  const escapeRegex = text => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const llmWordPatterns = LLM_WORDS.map(word => {
+    if (word.endsWith("-")) return escapeRegex(word.slice(0, -1)) + "\\w*";
+    return escapeRegex(word);
+  });
+  const REVIEW_COUNTS = [
+    { key: "authors", label: "Authors", pattern: /\bauthors?\b/gi, color: "#fde68a" },
+    { key: "em-dashes", label: "Em dashes", pattern: /—/g, color: "#ddd6fe" },
+    { key: "ai-symbols", label: "AI symbols", pattern: new RegExp(LLM_SYMBOLS.map(escapeRegex).join("|"), "g"), color: "#bae6fd" },
+    { key: "ai-words", label: "AI words", pattern: new RegExp(`\\b(?:${llmWordPatterns.join("|")})\\b`, "gi"), color: "#bbf7d0" }
+  ];
+
+  // Keep inline formatting within a match, but separate paragraphs and line breaks.
+  function mapReviewText(textBlocks) {
+    const nodes = [];
+    let text = "";
+    const visit = node => {
+      if (node.nodeType === Node.TEXT_NODE && node.length) {
+        const start = text.length;
+        text += node.data;
+        nodes.push({ node, start, end: text.length });
+      } else if (node.nodeType === Node.ELEMENT_NODE && !node.matches("script, style, template, [hidden], .hidden")) {
+        const boundary = node.matches("blockquote, br, dd, div, dt, figcaption, h1, h2, h3, h4, h5, h6, hr, li, p, pre, td, th");
+        if (boundary) text += "\n";
+        node.childNodes.forEach(visit);
+        if (boundary) text += "\n";
+      }
+    };
+    for (const block of textBlocks) {
+      visit(block);
+      text += "\n";
+    }
+    return { text, nodes };
+  }
+
+  function makeReviewHighlightRanges(matches, nodes) {
+    let index = 0;
+    return matches.map(match => {
+      while (match.index >= nodes[index].end) index++;
+      const start = nodes[index];
+      const endOffset = match.index + match[0].length;
+      while (endOffset > nodes[index].end) index++;
+      const end = nodes[index];
+      const range = document.createRange();
+      range.setStart(start.node, match.index - start.start);
+      range.setEnd(end.node, endOffset - end.start);
+      return range;
+    });
+  }
+
+  let reviewHighlightStylesAdded = false;
+  function addReviewHighlightStyles() {
+    if (reviewHighlightStylesAdded) return;
+    const style = new CSSStyleSheet();
+    style.replaceSync(REVIEW_COUNTS.map(({ key, color }) =>
+      `::highlight(hotcrp-helper-${key}) { background-color: ${color}; color: #1f2328; }`).join("\n"));
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, style];
+    reviewHighlightStylesAdded = true;
+  }
+
+  function injectReviewCounts(header, textBlocks) {
+    const { text, nodes } = mapReviewText(textBlocks);
+    const extraInfo = document.createElement("div");
+    extraInfo.className = "extra-count-info";
+    Object.assign(extraInfo.style, {
+      display: "flex",
+      flexWrap: "wrap",
+      gap: "0.35rem",
+      marginTop: "0.35rem"
+    });
+
+    const supportsHighlights = globalThis.CSS?.highlights && typeof Highlight === "function";
+    for (const { key, label, pattern, color } of REVIEW_COUNTS) {
+      const matches = [...text.matchAll(pattern)];
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "btn btn-sm";
+      button.textContent = `${label} (${matches.length})`;
+      button.setAttribute("aria-pressed", "false");
+      button.disabled = !supportsHighlights || !matches.length;
+      let ranges;
+      button.addEventListener("click", () => {
+        const active = button.getAttribute("aria-pressed") === "false";
+        addReviewHighlightStyles();
+        ranges ??= makeReviewHighlightRanges(matches, nodes);
+        const name = `hotcrp-helper-${key}`;
+        const highlight = CSS.highlights.get(name) ?? new Highlight();
+        for (const range of ranges) {
+          if (active) highlight.add(range);
+          else highlight.delete(range);
+        }
+        if (highlight.size) CSS.highlights.set(name, highlight);
+        else CSS.highlights.delete(name);
+
+        button.setAttribute("aria-pressed", String(active));
+        button.style.backgroundColor = active ? color : "";
+        button.style.color = active ? "#1f2328" : "";
+      });
+      extraInfo.append(button);
+    }
+
+    const reviewHeader = header.closest(".revcard-head") ?? header.closest("h1, h2, h3, h4")
+      ?? header.closest("a, button") ?? header;
+    const divider = reviewHeader.querySelector(":scope > hr");
+    (divider ?? reviewHeader).after(extraInfo);
+  }
+
+  const injectWordCount = (reviewCard, wordCount, textBlocks, enableExtraCounts) => {
       const header = reviewCard.querySelector(".revcard-header-name");
       if (!header || header.querySelector(".word-count-tag")) return;
 
@@ -87,34 +194,7 @@ let reviewerSummaryCommentsInitialized = false;
 
       // --- Add extra counts ---
       if (enableExtraCounts) {
-          const lowerText = fullText.toLowerCase();
-
-          const countAuthor = (lowerText.match(/\bauthors?\b/g) || []).length;
-
-          const countEmdash = (fullText.match(/—/g) || []).length;
-
-          const countLlmSymbols = LLM_SYMBOLS.reduce((acc, symbol) => {
-              const regex = new RegExp(symbol.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), "g");  // Escape special chars
-              return acc + (fullText.match(regex) || []).length;
-          }, 0);
-
-          const countLlmWords = LLM_WORDS.reduce((acc, word) => {
-              // A trailing hyphen lets the term match the base word and its suffixes.
-              const hasWildcard = word.endsWith("-");
-              const stem = hasWildcard ? word.slice(0, -1) : word;
-              const escapedStem = stem.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-              const suffix = hasWildcard ? "\\w*" : "";
-              const regex = new RegExp(`\\b${escapedStem}${suffix}\\b`, "gi");
-              return acc + (fullText.match(regex) || []).length;
-          }, 0);
-
-          const extraInfo = document.createElement("div");
-          extraInfo.className = "extra-count-info";
-          extraInfo.textContent = `Occ "authors" = ${countAuthor}; Occ "—" = ${countEmdash}; Occ LLMsymbols = ${countLlmSymbols}; Occ LLMwords = ${countLlmWords}`;
-          extraInfo.style.fontSize = "0.8em";
-          extraInfo.style.color = "#555";
-          extraInfo.style.marginTop = "2px";
-          header.appendChild(extraInfo);
+          injectReviewCounts(header, textBlocks);
       }
   };
 
@@ -155,19 +235,13 @@ let reviewerSummaryCommentsInitialized = false;
         card.querySelectorAll(".rf[data-rf], .rfd0[data-rf]")
       ).filter((el) => TARGET_DATA_RF.includes(el.getAttribute("data-rf")));
 
-      let fullText = "";
-      rfSections.forEach((section) => {
-        const textBlock = section.querySelector(".revtext");
-        if (textBlock) {
-          fullText += " " + (textBlock.innerText || textBlock.textContent || "");
-        }
-      });
-
+      const textBlocks = rfSections.map(section => section.querySelector(".revtext")).filter(Boolean);
+      const fullText = textBlocks.map(block => block.innerText || block.textContent || "").join(" ");
       const wordCount = getWordCount(fullText);
 
       const reviewId = card.id.replace("r", "");
       // injectWordCount(card, wordCount);
-      injectWordCount(card, wordCount, fullText, enableExtraCounts);
+      injectWordCount(card, wordCount, textBlocks, enableExtraCounts);
       injectScoreTableCount(reviewId, wordCount);
     });
   };
