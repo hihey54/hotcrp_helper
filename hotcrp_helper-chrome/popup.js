@@ -7,6 +7,8 @@ window.addEventListener("DOMContentLoaded", () => {
   const threadSelect = document.getElementById("threadSelect");
   const extraCountsCheckbox = document.getElementById("toggleExtraCounts");
   const commentStatsCheckbox = document.getElementById("toggleCommentStats");
+  const mailRecipientSeparator = document.getElementById("mailRecipientSeparator");
+  const showMailCopyButton = document.getElementById("showMailCopyButton");
 
 
 
@@ -24,6 +26,11 @@ window.addEventListener("DOMContentLoaded", () => {
 
 
 
+  });
+
+  chrome.storage.local.get(["mailRecipientSeparator", "showMailCopyButton"], (data) => {
+    mailRecipientSeparator.value = data.mailRecipientSeparator === ";" ? ";" : ",";
+    showMailCopyButton.checked = data.showMailCopyButton === true;
   });
 
   // Save settings on change
@@ -53,6 +60,14 @@ window.addEventListener("DOMContentLoaded", () => {
 
   normalizedWordCountCheckbox.addEventListener("change", () => {
     chrome.storage.sync.set({ showNormalizedWordCount: normalizedWordCountCheckbox.checked });
+  });
+
+  mailRecipientSeparator.addEventListener("change", () => {
+    chrome.storage.local.set({ mailRecipientSeparator: mailRecipientSeparator.value });
+  });
+
+  showMailCopyButton.addEventListener("change", () => {
+    chrome.storage.local.set({ showMailCopyButton: showMailCopyButton.checked });
   });
 
 });

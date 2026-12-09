@@ -17,7 +17,7 @@
 </head>
 <body>
 	<img src="icons/icon48.png" alt="Extension Icon" class="logo" />
-  <h3>HotCRP Helper (v34)</h3>
+  <h3>HotCRP Helper (v35)</h3>
 
   <label>
     <input type="checkbox" id="toggleWordCount">
@@ -58,6 +58,17 @@
     <option value="rev">Reviews</option>
     <option value="paper">Submission (not reviews)</option>
 </select>
+
+  <label for="mailRecipientSeparator">Mail All recipient separator</label>
+  <select id="mailRecipientSeparator">
+    <option value=",">Comma (,)</option>
+    <option value=";">Semicolon (;) — Classic Outlook</option>
+  </select>
+
+  <label>
+    <input type="checkbox" id="showMailCopyButton">
+    Show “Copy email text” button
+  </label>
 
   <p style="font-size: 0.8em; color: gray; margin-top: 10px;">Settings are saved automatically.</p>
 

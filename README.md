@@ -5,6 +5,7 @@ At a high level, it adds at-a-glance review word counts, discussion statistics, 
 
 ## Changelog
 
+* v35: added checkbox for author-visible comments; added ability to toggle separator for "To" addresses in the mail-all email button.
 * v34: added possibility to highlight terms in reviews
 * v33: fixed thread selector not working
 * v32: generic HotCRP instance compatibility

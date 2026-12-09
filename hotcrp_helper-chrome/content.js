@@ -1,8 +1,8 @@
 // == HotCRP Helper Extension ==
 // Author: Giovanni Apruzzese
 // Description: Automatically sets comment visibility, displays review word counts, and shows a "suggested recommendation" on HotCRP.
-// Version: 34
-// Last update: 2026-11-28
+// Version: 35
+// Last update: 2026-12-09
 // ======================
 
 // flags to prevent repeated execution of functions
@@ -266,6 +266,79 @@ let reviewerSummaryCommentsInitialized = false;
       }
     };
 
+  // ===== CONFIRM AUTHOR-VISIBLE COMMENTS =====
+
+  const commentFormSelector = "form.s-comment-form";
+  const authorCommentConfirmations = new WeakMap();
+
+  function updateAuthorCommentConfirmation(form) {
+    const authorVisible = form.elements.visibility?.value === "au";
+    let confirmation = authorCommentConfirmations.get(form);
+    if (!confirmation) {
+      if (!authorVisible) return;
+      const saveButton = form.elements.bsubmit;
+      if (!saveButton) return;
+
+      const row = document.createElement("div");
+      row.className = "w-text hotcrp-helper-author-confirm";
+      row.style.textAlign = "right";
+      const label = document.createElement("label");
+      const checkbox = document.createElement("input");
+      checkbox.type = "checkbox";
+      checkbox.className = "ignore-diff";
+      label.append(checkbox, " I confirm that I want authors to be able to read this comment");
+      row.append(label);
+
+      // Disabling the wrapper preserves HotCRP's own disabled state on Save.
+      const fieldset = document.createElement("fieldset");
+      fieldset.style.display = "contents";
+      saveButton.before(fieldset);
+      fieldset.append(saveButton);
+      form.append(row);
+      confirmation = { row, checkbox, fieldset };
+      authorCommentConfirmations.set(form, confirmation);
+      checkbox.addEventListener("change", () => updateAuthorCommentConfirmation(form));
+    }
+
+    if (!authorVisible) confirmation.checkbox.checked = false;
+    confirmation.row.hidden = !authorVisible;
+    confirmation.fieldset.disabled = authorVisible && !confirmation.checkbox.checked;
+    return confirmation;
+  }
+
+  function updateOpenCommentEditors() {
+    document.querySelectorAll(commentFormSelector).forEach(updateAuthorCommentConfirmation);
+  }
+
+  function blockUnconfirmedAuthorSubmission(event) {
+    const form = event.target.closest(commentFormSelector);
+    if (form?.elements.visibility?.value !== "au") return;
+    const confirmation = updateAuthorCommentConfirmation(form);
+    if (confirmation?.checkbox.checked) return;
+
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    confirmation?.checkbox.focus();
+  }
+
+  document.addEventListener("change", event => {
+    const field = event.target;
+    if (field.matches('select[name="visibility"]') && field.form?.matches(commentFormSelector)) {
+      updateAuthorCommentConfirmation(field.form);
+    }
+  }, true);
+  document.addEventListener("submit", blockUnconfirmedAuthorSubmission, true);
+  document.addEventListener("click", event => {
+    if (event.target.closest('[name="bsubmit"]')) blockUnconfirmedAuthorSubmission(event);
+  }, true);
+  // HotCRP can save directly from the textarea on Ctrl/Cmd+Enter.
+  document.addEventListener("keydown", event => {
+    if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey
+        && event.target.matches('textarea[name="text"]')) {
+      blockUnconfirmedAuthorSubmission(event);
+    }
+  }, true);
+
 
 function normalizeReviewerEmails() {
   // Find the button that contains the current user's email
@@ -297,6 +370,13 @@ function normalizeReviewerEmails() {
       );
     }
   });
+}
+
+const REVIEWER_MAIL_SETTINGS = ["mailRecipientSeparator", "showMailCopyButton"];
+
+function applyReviewerMailSettings(actions, settings) {
+  actions.dataset.recipientSeparator = settings.mailRecipientSeparator === ";" ? ";" : ",";
+  actions.querySelector(".hotcrp-helper-mail-copy").hidden = settings.showMailCopyButton !== true;
 }
 
 function addReviewerMailButton() {
@@ -353,12 +433,19 @@ function addReviewerMailButton() {
 
   // An address with both roles belongs in CC only.
   for (const email of metareviewers.keys()) reviewers.delete(email);
-  const encodeRecipients = recipients => Array.from(recipients.values(),
-    email => encodeURIComponent(email).replace("%40", "@")).join(",");
+  const encodeRecipients = recipients => Array.from(
+    recipients.values(),
+    email => encodeURIComponent(email).replace("%40", "@")
+  );
   const to = encodeRecipients(reviewers);
   const cc = encodeRecipients(metareviewers);
-  const fields = [`subject=${encodeURIComponent(subject)}`, `body=${encodeURIComponent(body)}`];
-  if (cc) fields.push(`cc=${cc}`);
+
+  const mailto = separator => {
+    const fields = [`subject=${encodeURIComponent(subject)}`];
+    if (cc.length) fields.push(`cc=${cc.join(separator)}`);
+    fields.push(`body=${encodeURIComponent(body)}`);
+    return `mailto:${to.join(separator)}?${fields.join("&")}`;
+  };
 
   const actions = document.createElement("div");
   actions.className = "hotcrp-helper-mail-all";
@@ -369,11 +456,11 @@ function addReviewerMailButton() {
   button.type = "button";
   button.className = "btn btn-sm";
   button.textContent = "Send mail to all reviewers";
-  button.disabled = !to && !cc;
+  button.disabled = true;
   button.addEventListener("click", () => {
-    location.href = `mailto:${to}?${fields.join("&")}`;
+    location.href = mailto(actions.dataset.recipientSeparator);
   });
-  actions.appendChild(button);
+  actions.append(button, makeEmailTextCopyControls(body));
 
   if (missingEmails) {
     const note = document.createElement("div");
@@ -387,6 +474,50 @@ function addReviewerMailButton() {
     gridTemplateColumns: "max-content"
   });
   table.after(actions);
+  chrome.storage.local.get(REVIEWER_MAIL_SETTINGS, settings => {
+    applyReviewerMailSettings(actions, settings);
+    button.disabled = !to.length && !cc.length;
+  });
+}
+
+function makeEmailTextCopyControls(body) {
+  const controls = document.createElement("div");
+  controls.className = "hotcrp-helper-mail-copy";
+  controls.hidden = true;
+  controls.style.marginTop = "0.35em";
+
+  const copyButton = document.createElement("button");
+  copyButton.type = "button";
+  copyButton.className = "btn btn-sm";
+  copyButton.textContent = "Copy email text";
+  copyButton.disabled = !body.trim();
+
+  const status = document.createElement("div");
+  status.setAttribute("role", "status");
+
+  const bodyField = document.createElement("textarea");
+  bodyField.value = body;
+  bodyField.readOnly = true;
+  bodyField.hidden = true;
+  bodyField.rows = 4;
+  bodyField.style.width = "100%";
+  bodyField.setAttribute("aria-label", "Mail body");
+
+  copyButton.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(body);
+      bodyField.hidden = true;
+      status.textContent = "Email text copied";
+    } catch {
+      status.textContent = "Copy the selected text";
+      bodyField.hidden = false;
+      bodyField.focus();
+      bodyField.select();
+    }
+  });
+
+  controls.append(copyButton, status, bodyField);
+  return controls;
 }
 
 
@@ -732,11 +863,23 @@ function enhanceReviewerSummaryWithPostRebuttalComments() {
     };
 
 
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area !== "local" || !REVIEWER_MAIL_SETTINGS.some(key => Object.hasOwn(changes, key))) return;
+    const actions = document.querySelector(".hotcrp-helper-mail-all");
+    if (actions) {
+      chrome.storage.local.get(REVIEWER_MAIL_SETTINGS, settings => {
+        applyReviewerMailSettings(actions, settings);
+      });
+    }
+  });
+
   const observer = new MutationObserver(() => {
+    updateOpenCommentEditors();
     loadSettings();
   });
 
   observer.observe(document.body, { childList: true, subtree: true });
+  updateOpenCommentEditors();
 
   // Fallback interval
   setTimeout(loadSettings, 1500);
