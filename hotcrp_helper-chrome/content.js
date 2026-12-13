@@ -1,8 +1,8 @@
 // == HotCRP Helper Extension ==
 // Author: Giovanni Apruzzese
 // Description: Automatically sets comment visibility, displays review word counts, and shows a "suggested recommendation" on HotCRP.
-// Version: 35
-// Last update: 2026-12-09
+// Version: 36
+// Last update: 2026-12-13
 // ======================
 
 // flags to prevent repeated execution of functions
@@ -24,7 +24,8 @@ let reviewerSummaryCommentsInitialized = false;
     "PapSum", "Wea", "Str", "DetComAut", "ComAut", "MaiReaAcc", "MaiReaRej", // Common to other HotCRP instances
       "CorVerJus", "DegChaJus", "RelMotJus", "PerOpiExp", "AnyOthCon", "OveRecSum", "QueAutThe", "FurComSug",  //  AsiaCCS'26
       "StrReaAcc", "WeaReaRej", "ConComAut", "AreAddAut", "DesAnyEth", "ConAddDur", "OpeSciCom.2", // CCS'26
-      "ComExpMet", "ComNovInt", "ComTecSou", "EthCon", "ComWriQua" // SaTML'27
+      "ComExpMet", "ComNovInt", "ComTecSou", "EthCon", "ComWriQua", // SaTML'27
+      "TecCorCom", "SciConCom", "PreCom", "QueTexReb" // S&P '27
   ];
 
 
